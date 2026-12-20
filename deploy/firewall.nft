@@ -1,0 +1,28 @@
+# VM traffic is confined to this network namespace. Never forward between taps.
+table bridge hyper_bridge {
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+  }
+}
+
+table inet hyper {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    iifname "virbr0" udp dport 67 accept
+    iifname "virbr0" ip daddr 192.168.122.1 udp dport 53 accept
+    iifname "virbr0" ip daddr 192.168.122.1 tcp dport 53 accept
+    iifname "virbr0" drop
+  }
+
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+    iifname "virbr0" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } drop
+    iifname "virbr0" oifname "eth0" ip saddr 192.168.122.0/24 accept
+    iifname "eth0" oifname "virbr0" ct state established,related accept
+  }
+
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    oifname "eth0" ip saddr 192.168.122.0/24 masquerade
+  }
+}

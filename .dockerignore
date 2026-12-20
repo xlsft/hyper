@@ -1,0 +1,11 @@
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/**
+!gen/
+!gen/**
+!internal/
+!internal/**
+!deploy/
+!deploy/**

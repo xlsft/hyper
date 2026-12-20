@@ -1,0 +1,23 @@
+services:
+  hyper:
+    image: ${HYPER_IMAGE:-ghcr.io/xlsft/hyper:latest}
+    platform: linux/amd64
+    restart: unless-stopped
+    stop_grace_period: 5m
+    devices:
+      - /dev/kvm
+      - /dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    volumes:
+      - data:/var/lib/hyper
+      - state:/var/lib/libvirt
+      - domains:/etc/libvirt/qemu
+      - ${HYPER_RUN_DIR:-./run}:/run/hyper
+
+volumes:
+  data:
+  state:
+  domains:
