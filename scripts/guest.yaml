@@ -1,0 +1,42 @@
+#cloud-config
+disable_root: true
+ssh_pwauth: false
+bootcmd:
+  - [systemctl, mask, --now, ssh.service, ssh.socket]
+write_files:
+  - path: /var/lib/cloud/scripts/per-boot/hyper-check
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      set -eu
+      python3 -u - <<'PY'
+      import pathlib
+      import socket
+      import subprocess
+      import time
+      import urllib.request
+
+      assert socket.gethostname() == "hypercheck"
+      for unit in ["ssh.service", "ssh.socket"]:
+          assert subprocess.call(["systemctl", "is-active", "--quiet", unit]) != 0
+      assert pathlib.Path("/sys/block/vdb/ro").read_text().strip() == "1"
+      assert int(pathlib.Path("/sys/block/vda/size").read_text()) * 512 == 8 * 2**30
+      for attempt in range(3):
+          try:
+              with urllib.request.urlopen("https://deb.debian.org/debian/README", timeout=20) as response:
+                  assert response.status == 200 and response.read(1)
+              break
+          except OSError:
+              if attempt == 2:
+                  raise
+              time.sleep(2)
+
+      state = pathlib.Path("/var/lib/hyper-proof")
+      previous = state.read_text() if state.exists() else ""
+      assert previous in ("", "hyper-pass-" + "1")
+      result = "hyper-pass-" + ("2" if previous else "1")
+      state.write_text(result)
+      print(result)
+      PY
+      sync
+      systemctl --no-block poweroff
