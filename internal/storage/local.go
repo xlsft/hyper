@@ -26,7 +26,34 @@ var (
 
 // Local requires an absolute, operator-controlled root. Only Hyper may write
 // instances/. Base images must remain immutable while referenced by any overlay.
-type Local struct{ Root string }
+type Local struct {
+	Root  string
+	files *fileOps
+}
+
+// Keep filesystem failures injectable per volume store, including on CI where
+// a privileged runner can bypass directory permissions.
+type fileOps struct {
+	Lstat     func(string) (fs.FileInfo, error)
+	Open      func(string) (*os.File, error)
+	ReadDir   func(string) ([]fs.DirEntry, error)
+	MkdirTemp func(string, string) (string, error)
+	Chmod     func(string, fs.FileMode) error
+	Remove    func(string) error
+	WriteFile func(string, []byte, fs.FileMode) error
+	Rename    func(string, string) error
+}
+
+func (l Local) fs() fileOps {
+	if l.files != nil {
+		return *l.files
+	}
+	return fileOps{
+		Lstat: os.Lstat, Open: os.Open, ReadDir: os.ReadDir,
+		MkdirTemp: os.MkdirTemp, Chmod: os.Chmod, Remove: os.Remove,
+		WriteFile: os.WriteFile, Rename: os.Rename,
+	}
+}
 
 const (
 	diskName    = "disk.qcow2"
@@ -53,7 +80,7 @@ func (l Local) dir(name string) (string, error) {
 		return "", ErrInvalid
 	}
 	path := filepath.Join(l.Root, name)
-	info, err := os.Lstat(path)
+	info, err := l.fs().Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", ErrNotFound
 	}
@@ -72,7 +99,7 @@ func (l Local) Images() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(root)
+	entries, err := l.fs().ReadDir(root)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +109,7 @@ func (l Local) Images() ([]string, error) {
 		if !ok || !imageName.MatchString(id) || !entry.Type().IsRegular() {
 			continue
 		}
-		_, _, err := inspect(filepath.Join(root, entry.Name()), true)
+		_, _, err := l.inspect(filepath.Join(root, entry.Name()), true)
 		if errors.Is(err, ErrInvalid) || errors.Is(err, ErrNotFound) {
 			continue
 		}
@@ -96,8 +123,8 @@ func (l Local) Images() ([]string, error) {
 
 // Read the stable QCOW2 header prefix without taking QEMU's writer lock.
 // Allocated bytes count blocks of the overlay only, excluding its shared base.
-func inspect(path string, base bool) (uint64, uint64, error) {
-	info, err := os.Lstat(path)
+func (l Local) inspect(path string, base bool) (uint64, uint64, error) {
+	info, err := l.fs().Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, 0, ErrNotFound
 	}
@@ -107,7 +134,7 @@ func inspect(path string, base bool) (uint64, uint64, error) {
 	if !info.Mode().IsRegular() {
 		return 0, 0, ErrInvalid
 	}
-	f, err := os.Open(path)
+	f, err := l.fs().Open(path)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -147,7 +174,7 @@ func (l Local) Create(ctx context.Context, id, imageID string, diskGiB uint32, u
 		return "", "", err
 	}
 	base := filepath.Join(images, imageID+".qcow2")
-	_, size, err := inspect(base, true)
+	_, size, err := l.inspect(base, true)
 	if err != nil {
 		return "", "", err
 	}
@@ -162,12 +189,12 @@ func (l Local) Create(ctx context.Context, id, imageID string, diskGiB uint32, u
 		return "", "", err
 	}
 	dst := filepath.Join(root, id)
-	if _, err := os.Lstat(dst); err == nil {
+	if _, err := l.fs().Lstat(dst); err == nil {
 		return "", "", ErrConflict
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", "", err
 	}
-	stage, err := os.MkdirTemp(root, ".create-")
+	stage, err := l.fs().MkdirTemp(root, ".create-")
 	if err != nil {
 		return "", "", err
 	}
@@ -184,7 +211,7 @@ func (l Local) Create(ctx context.Context, id, imageID string, diskGiB uint32, u
 		"network-config": []byte(network),
 	}
 	for name, body := range inputs {
-		if err := os.WriteFile(filepath.Join(stage, name), body, 0600); err != nil {
+		if err := l.fs().WriteFile(filepath.Join(stage, name), body, 0600); err != nil {
 			return "", "", err
 		}
 	}
@@ -192,27 +219,27 @@ func (l Local) Create(ctx context.Context, id, imageID string, diskGiB uint32, u
 		return "", "", err
 	}
 	for name := range inputs {
-		if err := os.Remove(filepath.Join(stage, name)); err != nil {
+		if err := l.fs().Remove(filepath.Join(stage, name)); err != nil {
 			return "", "", err
 		}
 	}
 	for _, name := range []string{diskName, seedName} {
-		if err := os.Chmod(filepath.Join(stage, name), 0600); err != nil {
+		if err := l.fs().Chmod(filepath.Join(stage, name), 0600); err != nil {
 			return "", "", err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(stage, marker), []byte(id), 0600); err != nil {
+	if err := l.fs().WriteFile(filepath.Join(stage, marker), []byte(id), 0600); err != nil {
 		return "", "", err
 	}
 	// Allow libvirt's per-domain DAC ownership changes to grant access to the
 	// disk and seed while keeping directory contents private.
-	if err := os.Chmod(stage, 0711); err != nil {
+	if err := l.fs().Chmod(stage, 0711); err != nil {
 		return "", "", err
 	}
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
-	if err := os.Rename(stage, dst); err != nil {
+	if err := l.fs().Rename(stage, dst); err != nil {
 		if errors.Is(err, fs.ErrExist) || errors.Is(err, syscall.ENOTEMPTY) {
 			return "", "", ErrConflict
 		}
@@ -230,7 +257,7 @@ func (l Local) owned(id string) (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(root, id)
-	info, err := os.Lstat(dir)
+	info, err := l.fs().Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", ErrNotFound
 	}
@@ -241,7 +268,7 @@ func (l Local) owned(id string) (string, error) {
 		return "", ErrConflict
 	}
 	path := filepath.Join(dir, marker)
-	mark, err := os.Lstat(path)
+	mark, err := l.fs().Lstat(path)
 	if err != nil || !mark.Mode().IsRegular() || mark.Size() != int64(len(id)) {
 		return "", ErrConflict
 	}
@@ -259,7 +286,7 @@ func (l Local) Usage(id string) (uint64, uint64, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	return inspect(filepath.Join(dir, diskName), false)
+	return l.inspect(filepath.Join(dir, diskName), false)
 }
 
 // Remove requires the caller to have detached the volume and serialized VM
@@ -272,7 +299,7 @@ func (l Local) Remove(id string) error {
 	if err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(dir)
+	entries, err := l.fs().ReadDir(dir)
 	if err != nil {
 		return err
 	}
@@ -287,9 +314,9 @@ func (l Local) Remove(id string) error {
 		}
 	}
 	for _, name := range []string{seedName, diskName, marker} {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := l.fs().Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	return os.Remove(dir)
+	return l.fs().Remove(dir)
 }
