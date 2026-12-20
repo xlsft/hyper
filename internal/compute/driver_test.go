@@ -42,7 +42,7 @@ func TestDomainXML(t *testing.T) {
 	if seed.Device != "disk" || seed.Target.Bus != "virtio" || seed.Target.Dev != "vdb" || seed.ReadOnly == nil {
 		t.Fatalf("expected a read-only virtio seed disk: %+v", seed)
 	}
-	for _, want := range []string{`type="kvm"`, "<name>hyper-dev-api</name>", "<vcpu>4</vcpu>", `<memory unit="MiB">1024`, `network="default"`, `<memballoon model="virtio"`} {
+	for _, want := range []string{`type="kvm"`, "<name>hyper-dev-api</name>", "<vcpu>4</vcpu>", `<memory unit="MiB">1024`, `network="default"`, `<serial type="null">`, `<memballoon model="virtio"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}

@@ -53,10 +53,6 @@ if [[ ${HYPER_CLOUD_BOOT:-0} == 1 ]]; then
   rpc CreateInstance "$(jq -nc --arg seed "$(base64 -w0 scripts/guest.yaml)" \
     '{id:"hypercheck",imageId:"debian",vcpu:2,ramMib:2048,diskGib:8,userData:$seed}')"
   id='{"id":"hypercheck"}'
-  # Capture this disposable guest console without exposing a TCP console.
-  node virsh dumpxml --inactive hyper-hypercheck |
-    sed 's|<devices>|<devices><serial type="file"><source path="/tmp/boot.log"/><target port="0"/></serial>|' |
-    node virsh define /dev/stdin
   for boot in 1 2; do
     rpc StartInstance "$id"
     for attempt in {1..120}; do
@@ -66,14 +62,13 @@ if [[ ${HYPER_CLOUD_BOOT:-0} == 1 ]]; then
       sleep 1
     done
     rpc GetMetrics "$id" | jq -e '(.cpuTimeNs | tonumber) > 0 and (.memoryBytes | tonumber) > 0 and (.capacityBytes | tonumber) == 8589934592'
-    # Only the guest script powers off after testing the network and disk.
+    # An exit alone is insufficient. Check the guest-written marker below.
     for attempt in {1..120}; do
       state=$(rpc GetInstance "$id" | jq -r .instance.state)
       if [[ "$state" == "shut off" ]]; then break; fi
-      if node grep -q hyper-probe-failed /tmp/boot.log; then break; fi
       sleep 2
     done
-    [[ "$state" == "shut off" ]] || {  node tail -90 /tmp/boot.log; echo "Guest failed on boot $boot: $state" >&2; exit 1; }
+    [[ "$state" == "shut off" ]] || { echo "Guest failed on boot $boot: $state" >&2; exit 1; }
     disk=/var/lib/hyper/instances/hypercheck/disk.qcow2
     node qemu-img check "$disk"
     # Stream the sparse raw disk without mounting a guest filesystem on the runner.

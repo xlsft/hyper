@@ -9,7 +9,7 @@ write_files:
     content: |
       #!/bin/sh
       set -eu
-      trap 'echo hyper-probe-failed > /dev/ttyS0' EXIT
+      trap 'sync; systemctl --no-block poweroff' EXIT
       python3 -u - <<'PY'
       import pathlib
       import socket
@@ -39,6 +39,3 @@ write_files:
       state.write_text(result)
       print(result)
       PY
-      trap - EXIT
-      sync
-      systemctl --no-block poweroff
