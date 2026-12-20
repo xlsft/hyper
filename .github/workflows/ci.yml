@@ -46,7 +46,7 @@ jobs:
           gofmt -l . | tee "$RUNNER_TEMP/gofmt"
           test ! -s "$RUNNER_TEMP/gofmt"
           go vet ./...
-          go test -race ./...
+          scripts/coverage.sh
 
   image:
     runs-on: ubuntu-24.04
