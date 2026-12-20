@@ -1,4 +1,6 @@
-# xlsft\`s hyper
+<p align="center">
+  <img src="assets/banner.svg" alt="xlsft&#96;s hyper. Virtual machines, embedded." width="100%">
+</p>
 
 [![CI](https://github.com/xlsft/hyper/actions/workflows/ci.yml/badge.svg)](https://github.com/xlsft/hyper/actions/workflows/ci.yml)
 [![Linux amd64](https://img.shields.io/badge/linux-amd64-2b7fff)](https://github.com/xlsft/hyper/pkgs/container/hyper)
