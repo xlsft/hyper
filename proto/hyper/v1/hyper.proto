@@ -1,0 +1,99 @@
+syntax = "proto3";
+
+package hyper.v1;
+
+option go_package = "github.com/xlsft/hyper/gen/hyper/v1;hyperv1";
+
+// Node-local management API. Only trusted control planes may access it.
+// No caller-supplied paths, libvirt XML, shell commands or network destinations.
+service HyperService {
+  rpc ListImages(ListImagesRequest) returns (ListImagesResponse);
+  rpc ListInstances(ListInstancesRequest) returns (ListInstancesResponse);
+  rpc GetInstance(GetInstanceRequest) returns (GetInstanceResponse);
+  // Creates a persistent powered-off domain and private disk. Never overwrites.
+  rpc CreateInstance(CreateInstanceRequest) returns (CreateInstanceResponse);
+  rpc StartInstance(StartInstanceRequest) returns (StartInstanceResponse);
+  // Graceful shutdown is asynchronous. Poll GetInstance before deleting.
+  rpc StopInstance(StopInstanceRequest) returns (StopInstanceResponse);
+  // Requires a stopped guest. Permanently removes its local disk and seed.
+  rpc DeleteInstance(DeleteInstanceRequest) returns (DeleteInstanceResponse);
+  rpc GetMetrics(GetMetricsRequest) returns (GetMetricsResponse);
+}
+
+message Instance {
+  string id = 1;
+  // Native libvirt domain state, e.g. "running" or "shut off".
+  string state = 2;
+}
+
+message ListImagesRequest {}
+
+message ListImagesResponse {
+  // Immutable local QCOW2 base names without the .qcow2 suffix.
+  repeated string image_ids = 1;
+}
+
+message ListInstancesRequest {}
+
+message ListInstancesResponse {
+  repeated Instance instances = 1;
+}
+
+message GetInstanceRequest {
+  string id = 1;
+}
+
+message GetInstanceResponse {
+  Instance instance = 1;
+}
+
+message CreateInstanceRequest {
+  // Node-unique ID matching [a-z0-9][a-z0-9-]{0,62}.
+  string id = 1;
+  string image_id = 2;
+  uint32 vcpu = 3;
+  uint32 ram_mib = 4;
+  uint32 disk_gib = 5;
+  // Optional NoCloud user-data for this guest only. Replaces the default.
+  // Trusted operators only: this can execute as guest root. Never send secrets.
+  bytes user_data = 6;
+}
+
+message CreateInstanceResponse {
+  Instance instance = 1;
+}
+
+message StartInstanceRequest {
+  string id = 1;
+}
+
+message StartInstanceResponse {}
+
+message StopInstanceRequest {
+  string id = 1;
+  // Immediate power loss. May cause data loss.
+  bool force = 2;
+}
+
+message StopInstanceResponse {}
+
+message DeleteInstanceRequest {
+  string id = 1;
+}
+
+message DeleteInstanceResponse {}
+
+message GetMetricsRequest {
+  string id = 1;
+}
+
+message GetMetricsResponse {
+  // Cumulative CPU time. Divide the delta by elapsed nanoseconds for cores.
+  uint64 cpu_time_ns = 1;
+  uint64 memory_bytes = 2;
+  uint64 disk_read_bytes = 3;
+  uint64 disk_write_bytes = 4;
+  // Host allocation of the overlay. Excludes the shared base.
+  uint64 allocated_bytes = 5;
+  uint64 capacity_bytes = 6;
+}

@@ -1,0 +1,10 @@
+/hyper
+/.env
+/data/
+/run/
+/certs/
+*.pem
+*.key
+*.qcow2
+*.iso
+.DS_Store
