@@ -109,10 +109,10 @@ var definition = template.Must(template.New("domain").Parse(`<domain type="kvm">
       <source file="{{.Disk | html}}"/>
       <target dev="vda" bus="virtio"/>
     </disk>
-    <disk type="file" device="cdrom">
+    <disk type="file" device="disk">
       <driver name="qemu" type="raw"/>
       <source file="{{.Seed | html}}"/>
-      <target dev="sda" bus="sata"/>
+      <target dev="vdb" bus="virtio"/>
       <readonly/>
     </disk>
     <interface type="network"><source network="default"/><model type="virtio"/></interface>

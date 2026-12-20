@@ -20,6 +20,12 @@ func TestDomainXML(t *testing.T) {
 	}
 	var domain struct {
 		Disk []struct {
+			Device   string    `xml:"device,attr"`
+			ReadOnly *struct{} `xml:"readonly"`
+			Target   struct {
+				Dev string `xml:"dev,attr"`
+				Bus string `xml:"bus,attr"`
+			} `xml:"target"`
 			Source struct {
 				File string `xml:"file,attr"`
 			} `xml:"source"`
@@ -30,6 +36,11 @@ func TestDomainXML(t *testing.T) {
 	}
 	if len(domain.Disk) != 2 || domain.Disk[0].Source.File != path || domain.Disk[1].Source.File != "/seed.iso" {
 		t.Fatal(body)
+	}
+	// Minimal cloud kernels may not have SATA or optical drive support.
+	seed := domain.Disk[1]
+	if seed.Device != "disk" || seed.Target.Bus != "virtio" || seed.Target.Dev != "vdb" || seed.ReadOnly == nil {
+		t.Fatalf("expected a read-only virtio seed disk: %+v", seed)
 	}
 	for _, want := range []string{`type="kvm"`, "<name>hyper-dev-api</name>", "<vcpu>4</vcpu>", `<memory unit="MiB">1024`, `network="default"`, `<memballoon model="virtio"`} {
 		if !strings.Contains(body, want) {
@@ -145,7 +156,7 @@ func TestStats(t *testing.T) {
   balloon.rss=99
   balloon.available=80
   balloon.usable=50
-  block.0.name=sda
+  block.0.name=vdb
   block.0.rd.bytes=100
   block.1.name=vda
   block.1.rd.bytes=200
