@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hyper-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+env:
+  IMAGE: ghcr.io/xlsft/hyper
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
+        with:
+          version: '1.59.0'
+          setup_only: true
+      - name: Verify generated bindings
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install connectrpc.com/connect/cmd/protoc-gen-connect-go@v1.21.1
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          make check-generated
+      - name: Install disk and cloud-init test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-utils genisoimage
+      - name: Format, vet and test
+        run: |
+          gofmt -l . | tee "$RUNNER_TEMP/gofmt"
+          test ! -s "$RUNNER_TEMP/gofmt"
+          go vet ./...
+          go test -race ./...
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build linux/amd64
+        run: |
+          docker build --platform linux/amd64 -t hyper:ci \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+      - name: Exercise KVM and the Connect API
+        run: |
+          sudo modprobe tun
+          if [[ ! -c /dev/kvm ]]; then
+            sudo modprobe kvm_intel || sudo modprobe kvm_amd
+          fi
+          scripts/smoke.sh hyper:ci
+      - name: Export tested image
+        if: github.event_name == 'push'
+        run: docker save -o "$RUNNER_TEMP/hyper.tar" hyper:ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: hyper-amd64
+          path: ${{ runner.temp }}/hyper.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: [test, image]
+    if: github.event_name == 'push' && github.repository == 'xlsft/hyper'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hyper-amd64
+      - name: Load tested image
+        run: |
+          docker load -i hyper.tar
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' hyper:ci)" = "$GITHUB_SHA"
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push image
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tag=latest
+          elif [[ "$GITHUB_REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
+            tag=$GITHUB_REF_NAME
+          else
+            exit 1
+          fi
+          for name in "sha-$GITHUB_SHA" "$tag"; do
+            docker tag hyper:ci "$IMAGE:$name"
+            docker push "$IMAGE:$name"
+          done
