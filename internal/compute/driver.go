@@ -94,6 +94,8 @@ func ownedUUID(ctx context.Context, id string) (string, error) {
 	return domain.UUID, nil
 }
 
+// Cloud images may use ttyS0 as their only console. Provide the device
+// without publishing a login endpoint or persisting guest output.
 var definition = template.Must(template.New("domain").Parse(`<domain type="kvm">
   <name>hyper-{{.ID}}</name>
   <uuid>{{.UUID}}</uuid>
@@ -109,13 +111,14 @@ var definition = template.Must(template.New("domain").Parse(`<domain type="kvm">
       <source file="{{.Disk | html}}"/>
       <target dev="vda" bus="virtio"/>
     </disk>
-    <disk type="file" device="cdrom">
+    <disk type="file" device="disk">
       <driver name="qemu" type="raw"/>
       <source file="{{.Seed | html}}"/>
-      <target dev="sda" bus="sata"/>
+      <target dev="vdb" bus="virtio"/>
       <readonly/>
     </disk>
     <interface type="network"><source network="default"/><model type="virtio"/></interface>
+    <serial type="null"><target port="0"/></serial>
     <memballoon model="virtio"><stats period="5"/></memballoon>
   </devices>
 </domain>`))

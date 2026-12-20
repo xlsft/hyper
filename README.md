@@ -99,6 +99,6 @@ func list(ctx context.Context, socket string) ([]*v1.Instance, error) {
 
 Use Go 1.26, Buf 1.59.0, protoc-gen-go 1.36.12 and protoc-gen-connect-go 1.21.1. Run `make generate` after editing protobuf, then `make check-generated` and `make test`. Install qemu-utils and genisoimage to include the disk integration test.
 
-The [CI workflow](.github/workflows/ci.yml) builds the amd64 container and runs a KVM lifecycle check with a blank disk. It publishes the tested image on successful pushes to main and version tags. The smoke test exercises the hypervisor and API. A full cloud-init OS boot requires a real cloud image.
+The [CI workflow](.github/workflows/ci.yml) checks every handwritten Go statement under the race detector with `make coverage`. The KVM smoke test exercises a blank VM, then boots a checksum-pinned Debian 12 image twice to verify NoCloud, outbound HTTPS, live metrics and disk persistence. Run `HYPER_CLOUD_BOOT=1 scripts/smoke.sh hyper:local` on a KVM host with Docker Compose, Bash, jq and GNU base64. The test downloads the guest image into a disposable volume. Successful main and version-tag builds publish the tested container.
 
 [MIT](LICENSE) © xlsft. Bundled third-party programs retain their respective licenses.

@@ -1,4 +1,4 @@
-.PHONY: generate check-generated test
+.PHONY: generate check-generated test coverage
 generate:
 	buf generate
 
@@ -11,3 +11,6 @@ check-generated:
 test:
 	go vet ./...
 	go test -race ./...
+
+coverage:
+	scripts/coverage.sh

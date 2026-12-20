@@ -39,3 +39,42 @@ node virsh -c qemu:///system list --id | grep -Eq '[0-9]+'
 rpc StopInstance '{"id":"smoke","force":true}'
 rpc DeleteInstance '{"id":"smoke"}'
 rpc ListInstances '{}' | jq -e '(.instances // []) | length == 0'
+
+if [[ ${HYPER_CLOUD_BOOT:-0} == 1 ]]; then
+  # Pin both the version and digest. Never boot an unverified download.
+  image=debian-12-genericcloud-amd64-20261217-2695.qcow2
+  sha=13fdbdd402156a8ba32e985c5fdf25288d6be4e0adb24a99ae3201335d0ccc960cdb484dcb9378ed7706cf56f3294bba74a4e81e2def278f3e7881abbd16d368
+  base=https://cloud.debian.org/images/cloud/bookworm/20261217-2695
+  node curl --fail --silent --show-error --location --retry 3 --max-time 180 \
+    "$base/$image" -o /var/lib/hyper/images/debian.qcow2
+  echo "$sha  /var/lib/hyper/images/debian.qcow2" | node sha512sum --check
+  node chmod 0444 /var/lib/hyper/images/debian.qcow2
+  rpc ListImages '{}' | jq -e '.imageIds | index("debian") != null'
+  rpc CreateInstance "$(jq -nc --arg seed "$(base64 -w0 scripts/guest.yaml)" \
+    '{id:"hypercheck",imageId:"debian",vcpu:2,ramMib:2048,diskGib:8,userData:$seed}')"
+  id='{"id":"hypercheck"}'
+  for boot in 1 2; do
+    rpc StartInstance "$id"
+    for attempt in {1..120}; do
+      if rpc GetMetrics "$id" | jq -e '(.cpuTimeNs | tonumber) > 0 and (.memoryBytes | tonumber) > 0 and (.capacityBytes | tonumber) == 8589934592' >/dev/null; then
+        break
+      fi
+      sleep 1
+    done
+    rpc GetMetrics "$id" | jq -e '(.cpuTimeNs | tonumber) > 0 and (.memoryBytes | tonumber) > 0 and (.capacityBytes | tonumber) == 8589934592'
+    # An exit alone is insufficient. Check the guest-written marker below.
+    for attempt in {1..120}; do
+      state=$(rpc GetInstance "$id" | jq -r .instance.state)
+      if [[ "$state" == "shut off" ]]; then break; fi
+      sleep 2
+    done
+    [[ "$state" == "shut off" ]] || { echo "Guest failed on boot $boot: $state" >&2; exit 1; }
+    disk=/var/lib/hyper/instances/hypercheck/disk.qcow2
+    node qemu-img check "$disk"
+    # Stream the sparse raw disk without mounting a guest filesystem on the runner.
+    node qemu-img convert -f qcow2 -O raw "$disk" /tmp/proof.raw
+    node sh -ec 'LC_ALL=C tr "\000" "\n" </tmp/proof.raw | grep -aFq "$1"' sh "hyper-pass-$boot"
+    node rm /tmp/proof.raw
+  done
+  rpc DeleteInstance "$id"
+fi
