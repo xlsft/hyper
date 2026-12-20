@@ -39,7 +39,24 @@ func mutualTLS(cert, key, ca string) (*tls.Config, error) {
 	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}, ClientCAs: pool, ClientAuth: tls.RequireAndVerifyClientCert}, nil
 }
 
-func localSocket(path string) (net.Listener, error) {
+type nodeRuntime struct {
+	platform string
+	socket   string
+	listen   func(network, address string) (net.Listener, error)
+	remove   func(string) error
+}
+
+var system = nodeRuntime{
+	platform: runtime.GOOS + "/" + runtime.GOARCH,
+	socket:   "/run/hyper/hyper.sock",
+	listen:   net.Listen,
+	remove:   os.Remove,
+}
+
+var fatal = log.Fatal
+
+func (n nodeRuntime) localSocket() (net.Listener, error) {
+	path := n.socket
 	info, err := os.Lstat(path)
 	if err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
@@ -53,13 +70,13 @@ func localSocket(path string) (net.Listener, error) {
 		if !errors.Is(dialErr, syscall.ECONNREFUSED) {
 			return nil, dialErr
 		}
-		if err = os.Remove(path); err != nil {
+		if err = n.remove(path); err != nil {
 			return nil, err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	l, err := net.Listen("unix", path)
+	l, err := n.listen("unix", path)
 	if err != nil {
 		return nil, err
 	}
@@ -70,8 +87,8 @@ func localSocket(path string) (net.Listener, error) {
 	return l, nil
 }
 
-func run(ctx context.Context) error {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+func (n nodeRuntime) run(ctx context.Context) error {
+	if n.platform != "linux/amd64" {
 		return errors.New("Hyper requires Linux amd64")
 	}
 	mux := http.NewServeMux()
@@ -79,7 +96,7 @@ func run(ctx context.Context) error {
 	mux.Handle(hyperv1connect.NewHyperServiceHandler(node, connect.WithReadMaxBytes(2<<20)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute, WriteTimeout: 2 * time.Minute}
-	local, err := localSocket("/run/hyper/hyper.sock")
+	local, err := n.localSocket()
 	if err != nil {
 		return err
 	}
@@ -90,7 +107,7 @@ func run(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("mTLS configuration: %w", err)
 		}
-		listener, err := net.Listen("tcp", addr)
+		listener, err := n.listen("tcp", addr)
 		if err != nil {
 			return err
 		}
@@ -110,7 +127,7 @@ func run(ctx context.Context) error {
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-	if err := run(ctx); err != nil {
-		log.Fatal(err)
+	if err := system.run(ctx); err != nil {
+		fatal(err)
 	}
 }
